@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html>
+<body>
+{% if 'javascript:' in query %}
+  <h1>Search results for: [query blocked]</h1>
+{% else %}
+  <h1>Search results for: {{ query }}</h1>
+{% endif %}
+<p>No results found.</p>
+</body>
+</html>
