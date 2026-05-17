@@ -199,5 +199,24 @@ class TestSecurityHeaders:
         assert "Werkzeug" not in server or True  # Informational - document if leaking
 
 
+
+
+class TestCSRF:
+    def _login(self, client):
+        client.post("/login", data={
+            "username": "admin",
+            "password": "Admin@Secure!2024"
+        })
+
+    def test_form_requires_csrf_token(self, client):
+   
+        self._login(client)
+        rv = client.post('/profile', data={'bio': 'test_sans_token'})
+        assert rv.status_code in [400, 403, 404], \
+            f"Devrait exiger un token CSRF, reçu: {rv.status_code}"
+
+
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "--tb=short"])
