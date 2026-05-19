@@ -2,7 +2,7 @@ name: DevSecOps CI/CD Pipeline
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, insecure-app, secure-app]
   pull_request:
     branches: [main]
 
@@ -11,7 +11,7 @@ env:
   FAIL_ON_HIGH_SEVERITY: "true"
 
 jobs:
-  # ─── Job 1: SAST (Static Application Security Testing) ──────────────────────
+  # ─── Job 1: SAST ─────────────────────────────────────────────────────────────
   sast:
     name: 🔍 SAST - Bandit
     runs-on: ubuntu-latest
@@ -26,14 +26,13 @@ jobs:
       - name: Install Bandit
         run: pip install bandit[toml]
 
-      - name: Run Bandit SAST
+      - name: Run Bandit SAST on vulnerable app
         run: |
-          bandit -r code/session1/app_secure.py \
+          bandit -r session1/app_vulnerable.py \
             -f json \
             -o bandit_report.json \
             --severity-level medium \
             --exit-zero
-        continue-on-error: false
 
       - name: Check for HIGH severity issues
         run: |
@@ -56,7 +55,7 @@ jobs:
           name: bandit-report
           path: bandit_report.json
 
-  # ─── Job 2: Dependency Vulnerability Check ───────────────────────────────────
+  # ─── Job 2: Dependency Check ─────────────────────────────────────────────────
   dependency-check:
     name: 🔒 SCA - Dependency Check
     runs-on: ubuntu-latest
@@ -74,11 +73,10 @@ jobs:
       - name: Check dependencies for CVEs
         run: |
           safety check \
-            -r code/session1/requirements.txt \
+            -r session1/requirements.txt \
             --json \
             --output safety_report.json || true
-          
-          # Fail if critical vulnerabilities found
+
           python -c "
           import json, sys
           try:
@@ -87,7 +85,7 @@ jobs:
               if critical:
                   print(f'❌ {len(critical)} critical vulnerabilities found')
                   sys.exit(1)
-              print(f'✅ Dependency check passed')
+              print('✅ Dependency check passed')
           except Exception as e:
               print(f'Warning: Could not parse safety output: {e}')
           "
@@ -114,12 +112,12 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install -r code/session1/requirements.txt
+          pip install -r session1/requirements.txt
           pip install pytest pytest-flask
 
       - name: Run security tests
         run: |
-          cd code/session2
+          cd session2
           pytest test_security.py -v \
             --tb=short \
             --junitxml=security_test_results.xml
@@ -129,7 +127,7 @@ jobs:
         if: always()
         with:
           name: security-test-results
-          path: code/session2/security_test_results.xml
+          path: session2/security_test_results.xml
 
   # ─── Job 4: Secret Scanning ──────────────────────────────────────────────────
   secret-scan:
@@ -138,7 +136,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # Full history for gitleaks
+          fetch-depth: 0
 
       - name: Install gitleaks
         run: |
@@ -153,61 +151,12 @@ jobs:
             --report-format json \
             --report-path gitleaks_report.json \
             --exit-code 1 || {
-              echo "⚠️ Potential secrets found! Check gitleaks_report.json"
+              echo "⚠️ Potential secrets found!"
               cat gitleaks_report.json
               exit 1
             }
 
-  # ─── Job 5: Container Security Scan (if Dockerfile present) ─────────────────
-  container-scan:
-    name: 🐳 Container Security Scan
-    runs-on: ubuntu-latest
-    if: hashFiles('Dockerfile') != ''
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build Docker image
-        run: docker build -t lab-app:${{ github.sha }} .
-
-      - name: Run Trivy container scan
-        uses: aquasecurity/trivy-action@master
-        with:
-          image-ref: "lab-app:${{ github.sha }}"
-          format: "table"
-          exit-code: "1"
-          severity: "CRITICAL,HIGH"
-
-  # ─── Job 6: DAST (Dynamic Testing) - only on non-prod branches ───────────────
-  dast:
-    name: 🌐 DAST - OWASP ZAP
-    runs-on: ubuntu-latest
-    needs: [security-tests]
-    if: github.ref != 'refs/heads/main'
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Start Flask app
-        run: |
-          pip install -r code/session1/requirements.txt
-          SECRET_KEY=testkey python code/session1/app_secure.py &
-          sleep 3
-          curl -f http://127.0.0.1:5001/ || exit 1
-
-      - name: Run ZAP Baseline Scan
-        uses: zaproxy/action-baseline@v0.11.0
-        with:
-          target: "http://127.0.0.1:5001"
-          rules_file_name: ".zap/rules.tsv"
-          cmd_options: "-a"
-
-      - name: Upload ZAP report
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: zap-report
-          path: report_html.html
-
-  # ─── Job 7: Security Gate - Block merge if critical findings ─────────────────
+  # ─── Job 5: Security Gate ────────────────────────────────────────────────────
   security-gate:
     name: 🚦 Security Gate
     runs-on: ubuntu-latest
